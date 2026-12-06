@@ -146,6 +146,186 @@ def _compute_equivalent_thresholds(
     return phase_thresh, mag_z_equiv
 
 
+def _axes_size_points(ax: plt.Axes) -> tuple[float, float]:
+    """Estimate axes width and height in points, accounting for nested SubFigures."""
+    pos = ax.get_position()
+    w_frac = float(pos.width)
+    h_frac = float(pos.height)
+    fig = ax.get_figure()
+    while fig is not None and isinstance(fig, matplotlib.figure.SubFigure):
+        sub_bbox = fig.bbox_relative
+        w_frac *= float(sub_bbox.width)
+        h_frac *= float(sub_bbox.height)
+        fig = fig.get_figure()
+    if fig is not None:
+        w_pt = w_frac * float(fig.get_figwidth()) * 72.0
+        h_pt = h_frac * float(fig.get_figheight()) * 72.0
+        return max(w_pt, 120.0), max(h_pt, 90.0)
+    return 260.0, 180.0
+
+
+def _select_diagnostic_ticks(n_runs: int, metrics: list[RunMetrics]) -> list[int]:
+    """Select well-spaced x-axis tick indices without allowing adjacent outliers to collide."""
+    if n_runs <= 12:
+        return list(range(n_runs))
+
+    step = max(2, math.ceil(n_runs / 10))
+    min_spacing = max(2, math.ceil(n_runs / 12))
+    selected: list[int] = []
+
+    def _can_add(idx: int) -> bool:
+        return all(abs(idx - existing) >= min_spacing for existing in selected)
+
+    for idx, metric in enumerate(metrics):
+        if metric.status != "included" and _can_add(idx):
+            selected.append(idx)
+
+    for idx in range(0, n_runs, step):
+        if _can_add(idx):
+            selected.append(idx)
+
+    return sorted(selected)
+
+
+def _place_outlier_annotations(
+    ax: plt.Axes,
+    out_x: list[float],
+    out_y: list[float],
+    out_labels: list[str],
+) -> None:
+    """Place non-overlapping outlier labels inside the plotted range, staggering close runs."""
+    x_lo, x_hi = ax.get_xlim()
+    y_lo, y_hi = ax.get_ylim()
+    x_span = max(float(x_hi - x_lo), 1e-9)
+    y_span = max(float(y_hi - y_lo), 1e-9)
+    ax_w_pt, ax_h_pt = _axes_size_points(ax)
+
+    points = []
+    for x_val, y_val, lbl in zip(out_x, out_y, out_labels):
+        px = ((float(x_val) - x_lo) / x_span) * ax_w_pt
+        py = ((float(y_val) - y_lo) / y_span) * ax_h_pt
+        y_frac = (float(y_val) - y_lo) / y_span
+        in_upper = y_frac > 0.65
+        points.append((float(x_val), float(y_val), lbl, px, py, in_upper))
+
+    # Place upper markers highest-first (stacking downward) and lower markers lowest-first
+    # (stacking upward) so staggered leader arrows do not cross each other.
+    upper_pts = sorted((p for p in points if p[5]), key=lambda p: (-p[1], p[0]))
+    lower_pts = sorted((p for p in points if not p[5]), key=lambda p: (p[1], p[0]))
+    ordered_pts = upper_pts + lower_pts
+    all_marker_pts = [(p[3], p[4]) for p in points]
+
+    placed_boxes: list[tuple[float, float, float, float]] = []
+    pad_x = 3.0
+    pad_y = 2.5
+    lbl_h = 10.5
+
+    for x_val, y_val, lbl, px, py, in_upper in ordered_pts:
+        lbl_w = max(24.0, len(lbl) * 4.8)
+
+        if px - 0.5 * lbl_w < 3.0:
+            ha = "left"
+            base_dx = 4.0
+        elif px + 0.5 * lbl_w > ax_w_pt - 3.0:
+            ha = "right"
+            base_dx = -4.0
+        else:
+            ha = "center"
+            base_dx = 0.0
+
+        def _box_for(dx: float, dy: float, va: str) -> tuple[float, float, float, float]:
+            if ha == "left":
+                bx0 = px + dx
+            elif ha == "right":
+                bx0 = px + dx - lbl_w
+            else:
+                bx0 = px + dx - 0.5 * lbl_w
+            bx1 = bx0 + lbl_w
+            by1 = py + dy if va == "top" else py + dy + lbl_h
+            by0 = by1 - lbl_h
+            return bx0, bx1, by0, by1
+
+        def _candidates() -> list[tuple[float, float, str, int]]:
+            dirs = (
+                [("top", -10.0, -15.0, 8), ("bottom", 8.0, 15.0, 6)]
+                if in_upper
+                else [("bottom", 8.0, 15.0, 8), ("top", -10.0, -15.0, 6)]
+            )
+            cands: list[tuple[float, float, str, int]] = []
+            for va, start_dy, step_dy, max_tiers in dirs:
+                for tier in range(max_tiers):
+                    dy = start_dy + tier * step_dy
+                    if tier == 0:
+                        dx_opts = [base_dx]
+                    elif ha == "left":
+                        dx_opts = [base_dx + min(tier * 6.0, 24.0)]
+                    elif ha == "right":
+                        dx_opts = [base_dx - min(tier * 6.0, 24.0)]
+                    else:
+                        sign = 1.0 if tier % 2 == 1 else -1.0
+                        mag = min(8.0 + 6.0 * ((tier - 1) // 2), 24.0)
+                        dx_opts = [base_dx + sign * mag, base_dx - sign * mag, base_dx]
+                    for dx in dx_opts:
+                        cands.append((dx, dy, va, tier))
+            return cands
+
+        chosen: tuple[float, float, str, int] | None = None
+        for dx, dy, va, tier in _candidates():
+            bx0, bx1, by0, by1 = _box_for(dx, dy, va)
+            if bx0 < 1.5 or bx1 > ax_w_pt - 1.5 or by0 < 4.0 or by1 > ax_h_pt - 4.0:
+                continue
+            overlaps_label = any(
+                bx0 - pad_x < px1 and bx1 + pad_x > px0 and by0 - pad_y < py1 and by1 + pad_y > py0
+                for px0, px1, py0, py1 in placed_boxes
+            )
+            if overlaps_label:
+                continue
+            overlaps_marker = any(
+                bx0 - 2.0 < mx + 3.5 and bx1 + 2.0 > mx - 3.5 and by0 - 1.5 < my + 3.5 and by1 + 1.5 > my - 3.5
+                for mx, my in all_marker_pts
+            )
+            if overlaps_marker:
+                continue
+            chosen = (dx, dy, va, tier)
+            placed_boxes.append((bx0, bx1, by0, by1))
+            break
+
+        if chosen is None:
+            # Fallback if plot is extremely crowded: still obey upper->below / lower->above rule.
+            tier_fb = len(placed_boxes) % 4
+            va_fb = "top" if in_upper else "bottom"
+            dy_fb = (-10.0 - 14.0 * tier_fb) if in_upper else (8.0 + 14.0 * tier_fb)
+            chosen = (base_dx, dy_fb, va_fb, tier_fb)
+            placed_boxes.append(_box_for(base_dx, dy_fb, va_fb))
+
+        dx_final, dy_final, va_final, tier_final = chosen
+        arrowprops = (
+            dict(
+                arrowstyle="-",
+                color=_REJECTED_COLOR,
+                lw=0.7,
+                alpha=0.55,
+                shrinkA=0,
+                shrinkB=3,
+            )
+            if tier_final > 0
+            else None
+        )
+        ax.annotate(
+            lbl,
+            (x_val, y_val),
+            textcoords="offset points",
+            xytext=(dx_final, dy_final),
+            ha=ha,
+            va=va_final,
+            fontsize=6.8,
+            color=_REJECTED_COLOR,
+            fontweight="bold",
+            arrowprops=arrowprops,
+            zorder=5,
+        )
+
+
 def _plot_diagnostic_panel(
     ax: plt.Axes,
     metrics: list[RunMetrics],
@@ -196,17 +376,6 @@ def _plot_diagnostic_panel(
             zorder=4,
             label="Outlier",
         )
-        for x_val, y_val, lbl in zip(out_x, out_y, out_labels):
-            ax.annotate(
-                lbl,
-                (x_val, y_val),
-                textcoords="offset points",
-                xytext=(0, 6),
-                ha="center",
-                fontsize=7,
-                color=_REJECTED_COLOR,
-                fontweight="bold",
-            )
 
     for thresh_val, thresh_color, thresh_label in thresholds:
         if math.isfinite(thresh_val):
@@ -220,20 +389,13 @@ def _plot_diagnostic_panel(
                 zorder=2,
             )
 
-    ax.set_title(title, fontsize=10, fontweight="bold", pad=6)
+    ax.set_title(title, fontsize=10, fontweight="bold", pad=10)
     ax.set_ylabel(ylabel, fontsize=9)
     ax.grid(axis="y", linestyle=":", alpha=0.45)
 
     if n_runs > 0:
         ax.set_xlim(-0.6, n_runs - 0.4)
-        if n_runs <= 12:
-            tick_indices = list(range(n_runs))
-        else:
-            step = max(1, math.ceil(n_runs / 10))
-            tick_indices = sorted(
-                set(range(0, n_runs, step))
-                | {i for i, m in enumerate(metrics) if m.status != "included"}
-            )
+        tick_indices = _select_diagnostic_ticks(n_runs, metrics)
         ax.set_xticks(tick_indices)
         tick_text = [
             f"{labels[i]}*" if metrics[i].status == "excluded" else labels[i]
@@ -245,8 +407,19 @@ def _plot_diagnostic_panel(
             ha="right",
             fontsize=7.5,
         )
+
     if ylim is not None:
         ax.set_ylim(*ylim)
+    else:
+        ax.margins(y=0.14)
+
+    y_lo, y_hi = ax.get_ylim()
+    if not math.isfinite(y_lo) or not math.isfinite(y_hi) or y_hi <= y_lo:
+        ax.set_ylim(0.0, 1.0)
+
+    if out_x:
+        _place_outlier_annotations(ax, out_x, out_y, out_labels)
+
     ax.legend(loc="best", fontsize=7.5, framealpha=0.88)
 
 
@@ -458,7 +631,7 @@ def generate_qc_figures(
             ylabel="Pearson r",
             title="Magnitude1 Correlation vs Consensus",
             thresholds=mag_thresholds,
-            ylim=(mag_ymin, 1.05),
+            ylim=(mag_ymin, 1.08),
         )
 
         _plot_diagnostic_panel(
@@ -468,7 +641,7 @@ def generate_qc_figures(
             ylabel="Fraction",
             title="Brain Mask FOV Overlap",
             thresholds=[(min_fov_overlap, _REJECTED_COLOR, f"min = {min_fov_overlap:.2f}")],
-            ylim=(0.0, 1.05),
+            ylim=(0.0, 1.08),
         )
 
         fig.savefig(qc_figure_path, dpi=150)
@@ -652,8 +825,27 @@ def generate_html_report(
     sub_cli = html.escape(shlex.quote(norm_subject), quote=True)
     ses_esc = html.escape(norm_session, quote=True)
 
+    is_sparse_overlay = (
+        config.output_dir is not None and config.output_dir.resolve() != config.bids_dir.resolve()
+    )
     overlay_note = ""
-    if config.output_dir is not None and config.output_dir.resolve() != config.bids_dir.resolve():
+    if config.dry_run:
+        if is_sparse_overlay:
+            out_dir_esc = html.escape(str(config.output_dir), quote=True)
+            overlay_note = (
+                f'<p class="note">Dry run: no BIDS session (<code>ses-{ses_esc}</code>) has been '
+                f"created. Re-running without <code>--dry-run</code> will write "
+                f"<code>ses-{ses_esc}</code> as a sparse overlay under "
+                f"<code>{out_dir_esc}</code>; merge or symlink it into the BIDS dataset before "
+                "launching fMRIPrep if fMRIPrep reads directly from the raw BIDS root.</p>"
+            )
+        else:
+            overlay_note = (
+                f'<p class="note">Dry run: no BIDS session (<code>ses-{ses_esc}</code>) has been '
+                f"created. Re-running without <code>--dry-run</code> will write "
+                f"<code>ses-{ses_esc}</code> into the BIDS root before launching fMRIPrep.</p>"
+            )
+    elif is_sparse_overlay:
         out_dir_esc = html.escape(str(config.output_dir), quote=True)
         overlay_note = (
             f'<p class="note">Note: averaged session <code>ses-{ses_esc}</code> was written as a '

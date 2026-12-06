@@ -7,6 +7,7 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.text import Text
 import numpy as np
 import pytest
 
@@ -18,6 +19,7 @@ from meanfieldmap.models import (
     RunMetrics,
 )
 from meanfieldmap.qc import (
+    _plot_diagnostic_panel,
     generate_html_report,
     generate_qc_figures,
     write_qc_metrics_tsv,
@@ -359,6 +361,7 @@ def test_html_report_dry_run_mag2_omitted_and_html_escaping(tmp_path: Path) -> N
     config = PipelineConfig(
         bids_dir=tmp_path / "bids",
         participant_label="sub-01",
+        output_dir=tmp_path / "out_dry_overlay",
         session_label="ses-custom",
         dry_run=True,
     )
@@ -383,6 +386,9 @@ def test_html_report_dry_run_mag2_omitted_and_html_escaping(tmp_path: Path) -> N
 
     html = report_path.read_text(encoding="utf-8")
     assert "DRY RUN" in html
+    assert "was written" not in html
+    assert "without <code>--dry-run</code>" in html
+    assert "sparse overlay" in html
     assert "magnitude2 missing in 1/2 inlier run(s)" in html
     assert '<script>alert("xss")</script>' not in html
     assert "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;" in html
@@ -408,6 +414,110 @@ def test_qc_figures_single_run_edge_case(tmp_path: Path) -> None:
         single_metric,
         cache,
         {single_metric[0].run_id: offsets[single_metric[0].run_id]},
+        3.5,
+        3.5,
+        0.70,
+        0.80,
+    )
+    assert fig_path.exists() and fig_path.stat().st_size > 1000
+    assert montage_path.exists() and montage_path.stat().st_size > 1000
+    assert len(plt.get_fignums()) == 0
+
+
+def test_diagnostic_panel_n20_adjacent_outliers_near_top_no_overlap_and_spaced_ticks(
+    tmp_path: Path,
+) -> None:
+    n_runs = 20
+    outlier_indices = {0, 1, 9, 10, 18, 19}
+    metrics = [
+        RunMetrics(
+            run_id=f"ses-{idx + 1:02d}_run-01",
+            session=f"{idx + 1:02d}",
+            run="01",
+            filename=f"sub-01_ses-{idx + 1:02d}_run-01_phasediff.nii.gz",
+            delta_te_s=0.00102,
+            mag_corr=0.99 if idx not in outlier_indices else (0.995 - 0.002 * (idx % 2)),
+            mag_z=0.0 if idx not in outlier_indices else -4.0,
+            phase_rmse_rad=0.03 if idx not in outlier_indices else (0.09 + 0.001 * (idx % 2)),
+            phase_z=0.0 if idx not in outlier_indices else 5.0,
+            global_phase_offset_rad=0.0,
+            fov_overlap=1.0 if idx not in outlier_indices else 0.998,
+            status="outlier" if idx in outlier_indices else "included",
+            reason="phase_z=5.00>3.50" if idx in outlier_indices else "",
+        )
+        for idx in range(n_runs)
+    ]
+
+    fig, ax = plt.subplots(figsize=(5.2, 3.6), dpi=150, layout="constrained")
+    try:
+        _plot_diagnostic_panel(
+            ax,
+            metrics,
+            [m.fov_overlap for m in metrics],
+            ylabel="Fraction",
+            title="Brain Mask FOV Overlap",
+            thresholds=[(0.80, "#dc2626", "min = 0.80")],
+            ylim=(0.0, 1.08),
+        )
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+
+        ticks = ax.get_xticks()
+        assert len(ticks) >= 5
+        assert np.all(np.diff(ticks) >= 2), f"Adjacent ticks collided: {ticks}"
+
+        annotations = list(ax.texts)
+        assert len(annotations) == len(outlier_indices)
+        title_bbox = ax.title.get_window_extent(renderer=renderer)
+        ax_bbox = ax.get_window_extent(renderer=renderer)
+        ann_bboxes = []
+        for ann in annotations:
+            assert ann.get_verticalalignment() == "top"
+            assert ann.xyann[1] <= -10.0
+            bbox = Text.get_window_extent(ann, renderer=renderer)
+            assert bbox.y1 < ax_bbox.y1
+            assert not bbox.overlaps(title_bbox)
+            ann_bboxes.append(bbox)
+
+        for i in range(len(ann_bboxes)):
+            for j in range(i + 1, len(ann_bboxes)):
+                assert not ann_bboxes[i].overlaps(ann_bboxes[j]), (
+                    f"Outlier labels {i} and {j} overlap: {ann_bboxes[i]} vs {ann_bboxes[j]}"
+                )
+    finally:
+        plt.close(fig)
+
+    # Also verify full generate_qc_figures renders cleanly with 20 runs & adjacent top outliers.
+    _, avg, brain_mask, _, cache, _ = _make_synthetic_qc_inputs(tmp_path, include_excluded_run=False)
+    qc_dir = tmp_path / "qc_n20"
+    cached_ids = cache.run_ids
+    full_metrics = [
+        RunMetrics(
+            run_id=cached_ids[idx % len(cached_ids)],
+            session=f"{idx + 1:02d}",
+            run="01",
+            filename=f"sub-01_ses-{idx + 1:02d}_run-01_phasediff.nii.gz",
+            delta_te_s=0.00102,
+            mag_corr=m.mag_corr,
+            mag_z=m.mag_z,
+            phase_rmse_rad=m.phase_rmse_rad,
+            phase_z=m.phase_z,
+            global_phase_offset_rad=0.0,
+            fov_overlap=m.fov_overlap,
+            status=m.status,
+            reason=m.reason,
+        )
+        for idx, m in enumerate(metrics)
+    ]
+    fig_path, montage_path = generate_qc_figures(
+        qc_dir,
+        "01",
+        "meanfmap",
+        avg,
+        brain_mask,
+        full_metrics,
+        cache,
+        {rid: 0.0 for rid in cached_ids},
         3.5,
         3.5,
         0.70,

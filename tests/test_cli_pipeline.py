@@ -180,6 +180,8 @@ def test_cli_dry_run_writes_qc_and_html_but_no_bids_session(tmp_path: Path) -> N
     assert (deriv_root / "dataset_description.json").exists()
     html = (deriv_root / "sub-01_ses-meanfmap_report.html").read_text(encoding="utf-8")
     assert "DRY RUN" in html
+    assert "was written" not in html
+    assert "without <code>--dry-run</code>" in html
     assert (deriv_root / "sub-01" / "sub-01_ses-meanfmap_bids_filter.json").exists()
     assert (deriv_root / "sub-01" / "sub-01_ses-meanfmap_desc-qc_metrics.tsv").exists()
     assert (deriv_root / "sub-01" / "sub-01_ses-meanfmap_desc-qc_report.png").exists()
@@ -234,6 +236,7 @@ def test_pipeline_fail_fast_overwrite_and_clean_replacement(
     assert main([str(bids_dir), "-p", "01", "-o", str(out_dir), "--voxel-size", "2.0"]) == 1
 
     # Restore registration and verify --overwrite cleans stale files.
+    # Relax min-mag-corr on the coarse 24x24x16 binary phantom to avoid ANTs multi-thread boundary jitter.
     monkeypatch.undo()
     assert (
         main(
@@ -245,6 +248,8 @@ def test_pipeline_fail_fast_overwrite_and_clean_replacement(
                 str(out_dir),
                 "--voxel-size",
                 "2.0",
+                "--min-mag-corr",
+                "0.5",
                 "--overwrite",
             ]
         )
@@ -363,3 +368,60 @@ def test_parser_defaults_and_console_script_help() -> None:
     assert "--bids-filter-file" not in proc.stdout  # CLI uses --voxel-size/--reference/etc.
     assert "--voxel-size" in proc.stdout
     assert "--reference" in proc.stdout
+
+
+@pytest.mark.parametrize(
+    "bad_args",
+    [
+        ["--threads", "0"],
+        ["--phase-z-thresh", "-1"],
+        ["--phase-z-thresh", "nan"],
+        ["--mag-z-thresh", "0"],
+        ["--min-mag-corr", "1.5"],
+        ["--min-fov-overlap", "-0.1"],
+        ["--voxel-size", "nan"],
+        ["--min-inliers", "0"],
+    ],
+)
+def test_cli_invalid_numeric_bounds_return_exit_code_1(
+    tmp_path: Path, bad_args: list[str]
+) -> None:
+    rc = main([str(tmp_path), "-p", "01", *bad_args])
+    assert rc == 1
+
+
+def test_cli_corrupt_reference_file_returns_exit_code_1(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    bids_dir = make_synthetic_bids(tmp_path / "bids", n_sessions=2)
+    out_dir = tmp_path / "out_corrupt_ref"
+    corrupt_ref = tmp_path / "corrupt_ref.nii.gz"
+    corrupt_ref.write_bytes(b"not a valid nifti file")
+
+    with caplog.at_level("ERROR"):
+        rc = main(
+            [
+                str(bids_dir),
+                "-p",
+                "01",
+                "-o",
+                str(out_dir),
+                "--reference",
+                str(corrupt_ref),
+            ]
+        )
+    assert rc == 1
+    assert caplog.text.strip() != ""
+
+
+def test_cli_permission_error_returns_exit_code_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def _deny(*args, **kwargs):
+        raise PermissionError(f"Permission denied: {tmp_path}")
+
+    monkeypatch.setattr("meanfieldmap.pipeline.run_pipeline", _deny)
+    with caplog.at_level("ERROR"):
+        rc = main([str(tmp_path), "-p", "01"])
+    assert rc == 1
+    assert "Permission denied" in caplog.text

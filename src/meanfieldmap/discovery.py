@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 import logging
+import math
 from pathlib import Path
 import re
 from typing import Any
@@ -109,10 +110,24 @@ def _parse_phasediff_run(
         logger.warning("Skipping phasediff missing EchoTime1/EchoTime2 metadata: %s", pd_path)
         return None
 
-    echo_time1 = float(pd_meta["EchoTime1"])
-    echo_time2 = float(pd_meta["EchoTime2"])
+    raw_te1 = pd_meta["EchoTime1"]
+    raw_te2 = pd_meta["EchoTime2"]
+    if isinstance(raw_te1, bool) or isinstance(raw_te2, bool):
+        logger.warning("Skipping phasediff with non-numeric EchoTime1/EchoTime2 metadata: %s", pd_path)
+        return None
+    try:
+        echo_time1 = float(raw_te1)
+        echo_time2 = float(raw_te2)
+    except (TypeError, ValueError):
+        logger.warning("Skipping phasediff with non-numeric EchoTime1/EchoTime2 metadata: %s", pd_path)
+        return None
+
+    if not (math.isfinite(echo_time1) and math.isfinite(echo_time2)):
+        logger.warning("Skipping phasediff with non-finite EchoTime1/EchoTime2 metadata: %s", pd_path)
+        return None
+
     delta_te = echo_time2 - echo_time1
-    if delta_te <= 0.0:
+    if not math.isfinite(delta_te) or delta_te <= 0.0:
         logger.warning(
             "Skipping phasediff with non-positive Delta TE (%.6f s): %s",
             delta_te,

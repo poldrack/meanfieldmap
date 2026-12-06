@@ -77,10 +77,13 @@ fmriprep /path/to/BIDS /path/to/fmriprep_out participant \
 
 If the input dataset already has `sub-<id>_sessions.tsv`, `meanfieldmap` leaves it untouched; add a `ses-<session_label>` row if running strict BIDS validation.
 
+Note on `sdcflows 2.17.1`: `find_estimators` pops `session` out of `--bids-filter-file` before matching `B0FieldIdentifier` metadata. If any raw input session in `bids_dir` already defines `B0FieldIdentifier`, `sdcflows` will discover those `B0FieldIdentifier` estimators across sessions rather than the `IntendedFor`-only `ses-<session_label>` fieldmap; remove or strip `B0FieldIdentifier` from the working BIDS copy if you want `sdcflows` to use only the averaged `IntendedFor` fieldmap.
+
 ## Key Options
 
 - `-p, --participant-label ID`: Subject ID (with or without `sub-`).
 - `-o, --output-dir DIR`: Output root (defaults to `bids_dir`).
+- `--qc-dir DIR`: Directory for `bids_filter.json`, QC TSV, QC PNGs, and HTML report (defaults to `<output-dir>/derivatives/meanfieldmap/sub-<id>`, with the HTML report at `<output-dir>/derivatives/meanfieldmap/`).
 - `--session-label LABEL`: Output session label (default: `meanfmap`).
 - `--voxel-size MM` / `--reference NII`: Target isotropic voxel size (default: `1.0` mm) or reference image grid (mutually exclusive).
 - `--sessions SES [...]`: Optional subset of input sessions to include.

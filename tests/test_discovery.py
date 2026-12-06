@@ -67,8 +67,34 @@ def test_pipeline_config_preserves_explicit_paths_and_validates_bounds(tmp_path)
 
     with pytest.raises(ValueError, match="voxel_size"):
         PipelineConfig(bids_dir=tmp_path, participant_label="01", voxel_size=0.0)
+    with pytest.raises(ValueError, match="voxel_size"):
+        PipelineConfig(bids_dir=tmp_path, participant_label="01", voxel_size=float("nan"))
+    with pytest.raises(ValueError, match="voxel_size"):
+        PipelineConfig(bids_dir=tmp_path, participant_label="01", voxel_size=float("inf"))
+    with pytest.raises(ValueError, match="phase_z_thresh"):
+        PipelineConfig(bids_dir=tmp_path, participant_label="01", phase_z_thresh=-1.0)
+    with pytest.raises(ValueError, match="phase_z_thresh"):
+        PipelineConfig(bids_dir=tmp_path, participant_label="01", phase_z_thresh=float("nan"))
+    with pytest.raises(ValueError, match="mag_z_thresh"):
+        PipelineConfig(bids_dir=tmp_path, participant_label="01", mag_z_thresh=0.0)
+    with pytest.raises(ValueError, match="mag_z_thresh"):
+        PipelineConfig(bids_dir=tmp_path, participant_label="01", mag_z_thresh=float("inf"))
+    with pytest.raises(ValueError, match="min_mag_corr"):
+        PipelineConfig(bids_dir=tmp_path, participant_label="01", min_mag_corr=1.1)
+    with pytest.raises(ValueError, match="min_mag_corr"):
+        PipelineConfig(bids_dir=tmp_path, participant_label="01", min_mag_corr=float("nan"))
+    with pytest.raises(ValueError, match="min_fov_overlap"):
+        PipelineConfig(bids_dir=tmp_path, participant_label="01", min_fov_overlap=-0.1)
+    with pytest.raises(ValueError, match="min_fov_overlap"):
+        PipelineConfig(bids_dir=tmp_path, participant_label="01", min_fov_overlap=float("nan"))
     with pytest.raises(ValueError, match="min_coverage_fraction"):
         PipelineConfig(bids_dir=tmp_path, participant_label="01", min_coverage_fraction=1.5)
+    with pytest.raises(ValueError, match="min_coverage_fraction"):
+        PipelineConfig(bids_dir=tmp_path, participant_label="01", min_coverage_fraction=float("nan"))
+    with pytest.raises(ValueError, match="min_inliers"):
+        PipelineConfig(bids_dir=tmp_path, participant_label="01", min_inliers=0)
+    with pytest.raises(ValueError, match="threads"):
+        PipelineConfig(bids_dir=tmp_path, participant_label="01", threads=0)
 
 
 def test_discovers_all_phasediff_including_unlinked_and_excludes_target_session(tmp_path):
@@ -188,6 +214,28 @@ def test_discovery_errors_and_exclude_edge_cases(tmp_path, caplog):
         res = discover_subject_data(bids_dir, participant_label="01", exclude=["does-not-match"])
     assert len(res.runs) == 2
     assert "matched no" in caplog.text.lower()
+
+
+def test_skips_phasediff_with_null_non_numeric_or_nan_echo_times(tmp_path, caplog):
+    bids_dir = make_synthetic_bids(tmp_path, n_sessions=5)
+    bad_cases = {
+        "02": (None, 0.00510),
+        "03": ("invalid", 0.00510),
+        "04": (float("nan"), 0.00510),
+    }
+    for ses, (te1, te2) in bad_cases.items():
+        pd_json = (
+            bids_dir / "sub-01" / f"ses-{ses}" / "fmap" / f"sub-01_ses-{ses}_run-01_phasediff.json"
+        )
+        meta = json.loads(pd_json.read_text(encoding="utf-8"))
+        meta["EchoTime1"] = te1
+        meta["EchoTime2"] = te2
+        pd_json.write_text(json.dumps(meta), encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING):
+        res = discover_subject_data(bids_dir, participant_label="01")
+    assert [r.session for r in res.runs] == ["01", "05"]
+    assert "skipping phasediff" in caplog.text.lower()
 
 
 def test_multi_subject_prefix_collision_sub_01_and_sub_010(tmp_path):

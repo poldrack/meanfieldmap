@@ -370,7 +370,15 @@ def test_registration_validation_errors_and_seed_restoration(tmp_path):
     with pytest.raises(ValueError, match="voxel_size"):
         build_unbiased_template_and_register(run_ids, mags, work_dir=tmp_path, voxel_size=0.0)
     with pytest.raises(ValueError, match="voxel_size"):
+        build_unbiased_template_and_register(run_ids, mags, work_dir=tmp_path, voxel_size=float("nan"))
+    with pytest.raises(ValueError, match="voxel_size"):
+        build_unbiased_template_and_register(run_ids, mags, work_dir=tmp_path, voxel_size=float("inf"))
+    with pytest.raises(ValueError, match="voxel_size"):
         build_unbiased_template_and_register(run_ids, mags, work_dir=tmp_path, voxel_size=None)
+    with pytest.raises(ValueError, match="voxel_size"):
+        build_oversampled_grid(np.eye(4), (np.zeros(3), np.ones(3)), float("nan"))
+    with pytest.raises(ValueError, match="finite"):
+        build_oversampled_grid(np.eye(4), (np.array([np.nan, 0.0, 0.0]), np.ones(3)), 1.0)
     with pytest.raises(FileNotFoundError):
         build_unbiased_template_and_register(
             run_ids,

@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 from typing import Sequence
 
+from nibabel.filebasedimages import ImageFileError
+
 from meanfieldmap import __version__
 from meanfieldmap.models import PipelineConfig
 
@@ -205,7 +207,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         from meanfieldmap.pipeline import run_pipeline
 
         run_pipeline(config)
-    except (ValueError, FileNotFoundError, FileExistsError, RuntimeError) as exc:
+    except (ValueError, OSError, RuntimeError, ImageFileError) as exc:
         logger.error("%s", exc)
         return 1
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 from pathlib import Path
 from typing import Any, Literal
 
@@ -114,13 +115,45 @@ class PipelineConfig:
         elif self.voxel_size is None:
             self.voxel_size = 1.0
 
-        if self.voxel_size is not None and self.voxel_size <= 0:
-            raise ValueError(f"voxel_size must be positive, got {self.voxel_size}")
+        if self.voxel_size is not None and (
+            not math.isfinite(self.voxel_size) or self.voxel_size <= 0.0
+        ):
+            raise ValueError(f"voxel_size must be finite and positive, got {self.voxel_size}")
 
-        if not 0.0 <= self.min_coverage_fraction <= 1.0:
+        if not math.isfinite(self.phase_z_thresh) or self.phase_z_thresh <= 0.0:
             raise ValueError(
-                f"min_coverage_fraction must be in [0.0, 1.0], got {self.min_coverage_fraction}"
+                f"phase_z_thresh must be finite and positive, got {self.phase_z_thresh}"
             )
+
+        if not math.isfinite(self.mag_z_thresh) or self.mag_z_thresh <= 0.0:
+            raise ValueError(
+                f"mag_z_thresh must be finite and positive, got {self.mag_z_thresh}"
+            )
+
+        if not math.isfinite(self.min_mag_corr) or not -1.0 <= self.min_mag_corr <= 1.0:
+            raise ValueError(
+                f"min_mag_corr must be finite and in [-1.0, 1.0], got {self.min_mag_corr}"
+            )
+
+        if not math.isfinite(self.min_fov_overlap) or not 0.0 <= self.min_fov_overlap <= 1.0:
+            raise ValueError(
+                f"min_fov_overlap must be finite and in [0.0, 1.0], got {self.min_fov_overlap}"
+            )
+
+        if (
+            not math.isfinite(self.min_coverage_fraction)
+            or not 0.0 <= self.min_coverage_fraction <= 1.0
+        ):
+            raise ValueError(
+                "min_coverage_fraction must be finite and in [0.0, 1.0], "
+                f"got {self.min_coverage_fraction}"
+            )
+
+        if self.min_inliers < 1:
+            raise ValueError(f"min_inliers must be >= 1, got {self.min_inliers}")
+
+        if self.threads is not None and self.threads < 1:
+            raise ValueError(f"threads must be >= 1, got {self.threads}")
 
         if self.sessions is not None:
             self.sessions = [normalize_entity_label(s, "ses") for s in self.sessions]

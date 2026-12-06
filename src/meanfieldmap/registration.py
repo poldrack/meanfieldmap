@@ -302,8 +302,8 @@ def build_oversampled_grid(
     ``ref_affine``'s columns (``R_ref.T @ p_ras``), which equals RAS coordinates when
     ``ref_affine[:3, :3]`` is positive diagonal.
     """
-    if voxel_size <= 0.0:
-        raise ValueError(f"voxel_size must be positive, got {voxel_size}")
+    if not np.isfinite(voxel_size) or voxel_size <= 0.0:
+        raise ValueError(f"voxel_size must be finite and positive, got {voxel_size}")
     if pad_voxels < 0:
         raise ValueError(f"pad_voxels must be non-negative, got {pad_voxels}")
 
@@ -311,6 +311,10 @@ def build_oversampled_grid(
     max_mm = np.asarray(aligned_bounds_mm[1], dtype=np.float64)
     if min_mm.shape != (3,) or max_mm.shape != (3,):
         raise ValueError("aligned_bounds_mm must contain two 3-element arrays (min_mm, max_mm).")
+    if not (np.all(np.isfinite(min_mm)) and np.all(np.isfinite(max_mm))):
+        raise ValueError(
+            f"aligned_bounds_mm must contain finite coordinates, got min={min_mm}, max={max_mm}"
+        )
     if np.any(max_mm < min_mm):
         raise ValueError(f"aligned_bounds_mm has max < min: min={min_mm}, max={max_mm}")
 
@@ -484,8 +488,8 @@ def build_unbiased_template_and_register(
         if reference_path is None:
             raise ValueError("voxel_size must be provided when reference_path is None")
         effective_voxel_size = 1.0
-    elif voxel_size <= 0.0:
-        raise ValueError(f"voxel_size must be positive, got {voxel_size}")
+    elif not np.isfinite(voxel_size) or voxel_size <= 0.0:
+        raise ValueError(f"voxel_size must be finite and positive, got {voxel_size}")
     else:
         effective_voxel_size = float(voxel_size)
 
