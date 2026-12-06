@@ -98,3 +98,12 @@ Note on `sdcflows 2.17.1`: `find_estimators` pops `session` out of `--bids-filte
 ```bash
 uv run pytest -v
 ```
+
+## Documentation
+
+| Guide | Description |
+|---|---|
+| [User Guide & CLI Reference](docs/usage.md) | Complete CLI flag reference, workflows (sparse overlay, in-place, `--reference`, `--dry-run`, `--exclude`), fMRIPrep usage, and troubleshooting. |
+| [Methods & MRI Physics](docs/methods.md) | Complex-domain averaging, `au2rads` compatibility & zero-centering, N4-conditioned SE(3) unbiased rigid template construction, and 2-pass LOO MAD outlier rejection. |
+| [QC Report & Metrics Guide](docs/qc-guide.md) | Interpreting `desc-qc_metrics.tsv`, diagnostic plots, aligned montage panels, coverage maps, and threshold tuning. |
+| [Python API & Architecture](docs/api.md) | Programmatic usage (`PipelineConfig`, `run_pipeline`), module reference, and extending to other BIDS fieldmap modalities. |
