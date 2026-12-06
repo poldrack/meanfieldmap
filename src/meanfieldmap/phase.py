@@ -56,6 +56,10 @@ def phasediff_to_radians(path: Path) -> tuple[np.ndarray, nib.Nifti1Image]:
     if finite_vals.size == 0 or np.ptp(finite_vals) == 0.0:
         return np.zeros(fdata.shape, dtype=np.float32), src_img
 
+    has_unit_scaling = (
+        (slope is None or np.isclose(slope, 1.0, atol=1e-6))
+        and (inter is None or np.isclose(inter, 0.0, atol=1e-6))
+    )
     is_siemens_scaled = (
         np.issubdtype(dtype, np.integer)
         and slope is not None
@@ -65,15 +69,15 @@ def phasediff_to_radians(path: Path) -> tuple[np.ndarray, nib.Nifti1Image]:
     )
     is_siemens_signed_12bit = (
         np.issubdtype(dtype, np.integer)
+        and has_unit_scaling
         and finite_vals.min() < 0.0
         and finite_vals.min() >= -4096.5
         and finite_vals.max() <= 4096.5
-        and np.ptp(finite_vals) > 10.0
+        and max(abs(float(finite_vals.min())), abs(float(finite_vals.max()))) > 2048.5
     )
     is_float_radians = (
         np.issubdtype(dtype, np.floating)
-        and (slope is None or np.isclose(slope, 1.0, atol=1e-6))
-        and (inter is None or np.isclose(inter, 0.0, atol=1e-6))
+        and has_unit_scaling
         and finite_vals.min() >= -np.pi - 1e-3
         and finite_vals.max() <= 2.0 * np.pi + 1e-3
     )

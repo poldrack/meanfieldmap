@@ -138,3 +138,35 @@ def test_normalize_magnitudes_clamps_negatives_and_handles_partial_mag2():
 
     with pytest.raises(ValueError):
         normalize_magnitudes([base], [base, base])
+
+
+def test_non_unit_scaled_signed_int_falls_through_to_au2rads(tmp_path):
+    raw = np.linspace(0, 4000, 16 * 16 * 8).round().astype(np.int16).reshape(16, 16, 8)
+    raw[0, 0, 0] = 0
+    raw[-1, -1, -1] = 4000
+    img = nib.Nifti1Image(raw, np.eye(4))
+    img.header.set_slope_inter(0.5, -1000.0)  # scaled range [-1000.0, +1000.0]
+    in_path = tmp_path / "non_siemens_scaled.nii.gz"
+    nib.save(img, in_path)
+
+    rad, _ = phasediff_to_radians(in_path)
+    au_dir = tmp_path / "au"
+    au_dir.mkdir()
+    au_data = nib.load(au2rads(str(in_path), newpath=str(au_dir))).get_fdata(dtype=np.float64)
+    expected = np.angle(np.exp(1j * au_data)).astype(np.float32)
+    assert np.max(np.abs(np.angle(np.exp(1j * (rad - expected))))) < 1e-5
+
+
+def test_signed_12bit_2048_range_falls_through_to_au2rads(tmp_path):
+    raw = np.linspace(-2048, 2047, 16 * 16 * 8).round().astype(np.int16).reshape(16, 16, 8)
+    raw[0, 0, 0] = -2048
+    raw[-1, -1, -1] = 2047
+    in_path = tmp_path / "signed_2048.nii.gz"
+    nib.save(nib.Nifti1Image(raw, np.eye(4)), in_path)
+
+    rad, _ = phasediff_to_radians(in_path)
+    au_dir = tmp_path / "au"
+    au_dir.mkdir()
+    au_data = nib.load(au2rads(str(in_path), newpath=str(au_dir))).get_fdata(dtype=np.float64)
+    expected = np.angle(np.exp(1j * au_data)).astype(np.float32)
+    assert np.max(np.abs(np.angle(np.exp(1j * (rad - expected))))) < 1e-5
