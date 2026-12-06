@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "meanfieldmap"
+version = "0.1.0"
+description = "Average multi-session single-subject BIDS phasediff fieldmaps into an oversampled ses-meanfmap session for fMRIPrep"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "antspyx",
+    "sdcflows",
+    "pybids",
+    "nibabel",
+    "numpy",
+    "scipy",
+    "matplotlib",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+]
+
+[project.scripts]
+meanfieldmap = "meanfieldmap.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/meanfieldmap"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
