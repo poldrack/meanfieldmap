@@ -188,3 +188,38 @@ def test_discovery_errors_and_exclude_edge_cases(tmp_path, caplog):
         res = discover_subject_data(bids_dir, participant_label="01", exclude=["does-not-match"])
     assert len(res.runs) == 2
     assert "matched no" in caplog.text.lower()
+
+
+def test_multi_subject_prefix_collision_sub_01_and_sub_010(tmp_path):
+    bids_dir = make_synthetic_bids(tmp_path, subject="01", n_sessions=2)
+    make_synthetic_bids(bids_dir, subject="010", n_sessions=2)
+
+    res_010 = discover_subject_data(bids_dir, participant_label="010")
+    assert res_010.subject == "010"
+    assert len(res_010.runs) == 2
+    assert all("sub-010" in r.phasediff_path.parts for r in res_010.runs)
+    assert all("sub-010_" in target for target in res_010.intended_for)
+
+    res_01 = discover_subject_data(bids_dir, participant_label="01")
+    assert res_01.subject == "01"
+    assert len(res_01.runs) == 2
+    assert all("sub-01" in r.phasediff_path.parts for r in res_01.runs)
+    assert all("sub-01_" in target for target in res_01.intended_for)
+
+
+def test_multi_subject_ignores_sourcedata_and_code_directories(tmp_path):
+    bids_dir = make_synthetic_bids(tmp_path, subject="01", n_sessions=2)
+    make_synthetic_bids(bids_dir, subject="010", n_sessions=2)
+    # Place BIDS-like files inside sourcedata/ and code/ for both subjects; pybids must ignore them.
+    make_synthetic_bids(bids_dir / "sourcedata", subject="01", n_sessions=2)
+    make_synthetic_bids(bids_dir / "sourcedata", subject="010", n_sessions=2)
+    make_synthetic_bids(bids_dir / "code", subject="010", n_sessions=2)
+
+    for sub in ("010", "01"):
+        res = discover_subject_data(bids_dir, participant_label=sub)
+        assert res.subject == sub
+        assert len(res.runs) == 2
+        assert all("sourcedata" not in r.phasediff_path.parts for r in res.runs)
+        assert all("code" not in r.phasediff_path.parts for r in res.runs)
+        assert len(res.intended_for) == 2
+        assert all(target.startswith("ses-") for target in res.intended_for)

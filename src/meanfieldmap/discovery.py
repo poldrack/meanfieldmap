@@ -5,10 +5,12 @@ from __future__ import annotations
 from collections import Counter
 import logging
 from pathlib import Path
+import re
 from typing import Any
 
 from bids import BIDSLayout, BIDSLayoutIndexer
 from bids.layout.models import BIDSFile
+from bids.layout.validation import DEFAULT_LOCATIONS_TO_IGNORE
 
 from meanfieldmap.models import DiscoveryResult, FieldmapRun, normalize_entity_label
 
@@ -77,13 +79,16 @@ def _get_file_metadata(bids_file: BIDSFile) -> tuple[Path, dict[str, Any]]:
 
 def _create_subject_layout(bids_dir: Path, subject: str) -> BIDSLayout:
     """Create a BIDSLayout indexing only the requested subject (and root metadata)."""
-    # Ignore other subject trees so large multi-subject datasets (e.g., NSD) index quickly.
-    other_subjects = [
-        p.name
-        for p in bids_dir.iterdir()
-        if p.is_dir() and p.name.startswith("sub-") and p.name != f"sub-{subject}"
+    # Anchor sibling sub-* ignores and preserve pybids defaults (code/models/sourcedata/stimuli).
+    ignore_patterns = [
+        *DEFAULT_LOCATIONS_TO_IGNORE,
+        *(
+            re.compile(rf"^/{re.escape(p.name)}(?:/|$)")
+            for p in bids_dir.iterdir()
+            if p.is_dir() and p.name.startswith("sub-") and p.name != f"sub-{subject}"
+        ),
     ]
-    indexer = BIDSLayoutIndexer(validate=False, ignore=other_subjects or None)
+    indexer = BIDSLayoutIndexer(validate=False, ignore=ignore_patterns)
     layout = BIDSLayout(bids_dir, validate=False, derivatives=False, indexer=indexer)
     if subject not in layout.get_subjects():
         raise ValueError(f"Subject 'sub-{subject}' was not indexed in BIDS root: {bids_dir}")
