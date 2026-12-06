@@ -9,7 +9,6 @@ import shutil
 import tempfile
 from typing import Any
 
-from bids import BIDSLayout
 import nibabel as nib
 import numpy as np
 from sdcflows import fieldmaps as fm
@@ -17,6 +16,7 @@ from sdcflows.utils.wrangler import find_estimators
 
 from meanfieldmap import __version__
 from meanfieldmap.averaging import AveragingResult
+from meanfieldmap.discovery import _create_subject_layout
 from meanfieldmap.models import DiscoveryResult, FieldmapRun, normalize_entity_label
 from meanfieldmap.phase import radians_to_phasediff_image
 
@@ -208,8 +208,8 @@ def verify_with_sdcflows(
     expected_intended_for: list[str],
 ) -> bool:
     """Verify the written fieldmap session is discovered cleanly as one PHASEDIFF estimator by sdcflows."""
-    bids_root = Path(bids_dir)
-    out_root = Path(output_dir)
+    bids_root = Path(bids_dir).resolve()
+    out_root = Path(output_dir).resolve()
     norm_subject = normalize_entity_label(subject, "sub")
     norm_session = normalize_entity_label(session_label, "ses")
 
@@ -222,14 +222,17 @@ def verify_with_sdcflows(
     else:
         raise RuntimeError(f"Invalid bids_filter.json structure in {filter_file}")
 
-    target_ses_dir = out_root / f"sub-{norm_subject}" / f"ses-{norm_session}"
+    target_ses_dir = (out_root / f"sub-{norm_subject}" / f"ses-{norm_session}").resolve()
     if not target_ses_dir.is_dir():
         raise RuntimeError(
             f"Averaged session directory not found for sdcflows verification: {target_ses_dir}"
         )
 
     def _verify_layout(layout_root: Path) -> bool:
-        layout = BIDSLayout(layout_root, validate=False, derivatives=False)
+        try:
+            layout = _create_subject_layout(layout_root, norm_subject)
+        except ValueError as err:
+            raise RuntimeError(str(err)) from err
         fm.clear_registry()
         estimators = find_estimators(
             layout=layout,
@@ -270,14 +273,14 @@ def verify_with_sdcflows(
 
         return True
 
-    if out_root.resolve() == bids_root.resolve():
+    if out_root == bids_root:
         return _verify_layout(bids_root)
 
     with tempfile.TemporaryDirectory(prefix="meanfieldmap_sdcflows_") as tmp_dir:
         overlay_root = Path(tmp_dir)
         bids_desc = bids_root / "dataset_description.json"
         if bids_desc.exists():
-            (overlay_root / "dataset_description.json").symlink_to(bids_desc)
+            (overlay_root / "dataset_description.json").symlink_to(bids_desc.resolve())
 
         overlay_sub = overlay_root / f"sub-{norm_subject}"
         overlay_sub.mkdir(parents=True, exist_ok=True)
@@ -285,7 +288,7 @@ def verify_with_sdcflows(
         if orig_sub.is_dir():
             for ses_entry in sorted(orig_sub.glob("ses-*")):
                 if ses_entry.is_dir() and ses_entry.name != f"ses-{norm_session}":
-                    (overlay_sub / ses_entry.name).symlink_to(ses_entry)
+                    (overlay_sub / ses_entry.name).symlink_to(ses_entry.resolve())
 
         (overlay_sub / f"ses-{norm_session}").symlink_to(target_ses_dir)
         return _verify_layout(overlay_root)

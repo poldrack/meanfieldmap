@@ -259,3 +259,48 @@ def test_verify_with_sdcflows_raises_on_mismatches(tmp_path: Path) -> None:
         dst.write_bytes(src.read_bytes())
     with pytest.raises(RuntimeError, match="Expected exactly 1"):
         verify_with_sdcflows(bids_dir, out_dir, "01", "meanfmap", filter_path, discovery.intended_for)
+
+
+def test_verify_with_sdcflows_relative_paths_sparse_overlay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bids_dir = make_synthetic_bids(tmp_path / "bids")
+    discovery = discover_subject_data(bids_dir, "01")
+    out_dir = tmp_path / "out_overlay"
+    write_bids_session(out_dir, "01", "meanfmap", _make_avg_result(), _target_affine(), discovery)
+    filter_path = write_bids_filter(out_dir / "qc", "01", "meanfmap")
+
+    monkeypatch.chdir(tmp_path)
+    assert (
+        verify_with_sdcflows(
+            Path("./bids"),
+            Path("./out_overlay"),
+            "01",
+            "meanfmap",
+            Path("./out_overlay/qc/sub-01_ses-meanfmap_bids_filter.json"),
+            discovery.intended_for,
+        )
+        is True
+    )
+
+
+def test_verify_with_sdcflows_ignores_sibling_subjects_when_in_place(tmp_path: Path) -> None:
+    bids_dir = make_synthetic_bids(tmp_path / "bids")
+    discovery = discover_subject_data(bids_dir, "01")
+
+    # Add an unrelated sibling subject with malformed JSON metadata; unscoped indexing would fail.
+    bad_sub_fmap = bids_dir / "sub-02" / "ses-01" / "fmap"
+    bad_sub_fmap.mkdir(parents=True, exist_ok=True)
+    (bad_sub_fmap / "sub-02_ses-01_phasediff.nii.gz").write_bytes(b"")
+    (bad_sub_fmap / "sub-02_ses-01_phasediff.json").write_text("{not valid json", encoding="utf-8")
+
+    write_bids_session(bids_dir, "01", "meanfmap", _make_avg_result(), _target_affine(), discovery)
+    filter_path = write_bids_filter(
+        bids_dir / "derivatives" / "meanfieldmap" / "sub-01", "01", "meanfmap"
+    )
+    assert (
+        verify_with_sdcflows(
+            bids_dir, bids_dir, "01", "meanfmap", filter_path, discovery.intended_for
+        )
+        is True
+    )
